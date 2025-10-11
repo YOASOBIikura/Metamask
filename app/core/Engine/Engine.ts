@@ -1,0 +1,1963 @@
+/* eslint-disable @typescript-eslint/no-shadow */
+import Crypto from 'react-native-quick-crypto';
+///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+import {
+  AppState,
+  AppStateStatus,
+  NativeEventSubscription,
+} from 'react-native';
+///: END:ONLY_INCLUDE_IF
+import {
+  AccountTrackerController,
+  AssetsContractController,
+  NftController,
+  NftDetectionController,
+  TokenBalancesController,
+  TokenDetectionController,
+  TokenListController,
+  TokenRatesController,
+  TokensController,
+  CodefiTokenPricesServiceV2,
+  TokenSearchDiscoveryDataController,
+} from '@metamask/assets-controllers';
+import { AccountsController } from '@metamask/accounts-controller';
+import { AddressBookController } from '@metamask/address-book-controller';
+import { ComposableController } from '@metamask/composable-controller';
+import {
+  KeyringController,
+  KeyringControllerState,
+  ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+  KeyringTypes,
+  ///: END:ONLY_INCLUDE_IF
+} from '@metamask/keyring-controller';
+import { NetworkState, NetworkStatus } from '@metamask/network-controller';
+import { PhishingController } from '@metamask/phishing-controller';
+import {
+  TransactionController,
+  TransactionMeta,
+} from '@metamask/transaction-controller';
+import { GasFeeController } from '@metamask/gas-fee-controller';
+import { AcceptOptions } from '@metamask/approval-controller';
+import {
+  type CaveatSpecificationConstraint,
+  PermissionController,
+  type PermissionSpecificationConstraint,
+  ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+  SubjectMetadataController,
+  ///: END:ONLY_INCLUDE_IF
+} from '@metamask/permission-controller';
+import SwapsController, { swapsUtils } from '@metamask/swaps-controller';
+import { PPOMController } from '@metamask/ppom-validator';
+import { QrKeyringDeferredPromiseBridge } from '@metamask/eth-qr-keyring';
+import { LoggingController } from '@metamask/logging-controller';
+import { TokenSearchDiscoveryControllerMessenger } from '@metamask/token-search-discovery-controller';
+import { getDecimalChainId, isTestNet } from '../../util/networks';
+import {
+  fetchEstimatedMultiLayerL1Fee,
+  deprecatedGetNetworkId,
+} from '../../util/networks/engineNetworkUtils';
+import AppConstants from '../AppConstants';
+import { store } from '../../store';
+import {
+  renderFromTokenMinimalUnit,
+  balanceToFiatNumber,
+  weiToFiatNumber,
+  toHexadecimal,
+  hexToBN,
+  renderFromWei,
+} from '../../util/number';
+import NotificationManager from '../NotificationManager';
+import Logger from '../../util/Logger';
+import { isZero } from '../../util/lodash';
+import { MetaMetricsEvents, MetaMetrics } from '../Analytics';
+
+///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+import { calculateScryptKey } from './controllers/identity/calculate-scrypt-key';
+import { notificationServicesControllerInit } from './controllers/notifications/notification-services-controller-init';
+import { notificationServicesPushControllerInit } from './controllers/notifications/notification-services-push-controller-init';
+
+import { getAuthenticationControllerMessenger } from './messengers/identity/authentication-controller-messenger';
+import { createAuthenticationController } from './controllers/identity/create-authentication-controller';
+import { getUserStorageControllerMessenger } from './messengers/identity/user-storage-controller-messenger';
+import { createUserStorageController } from './controllers/identity/create-user-storage-controller';
+///: END:ONLY_INCLUDE_IF
+import { backupVault } from '../BackupVault';
+import { Hex, Json, KnownCaipNamespace } from '@metamask/utils';
+import { providerErrors } from '@metamask/rpc-errors';
+
+import { PPOM, ppomInit } from '../../lib/ppom/PPOMView';
+import RNFSStorageBackend from '../../lib/ppom/ppom-storage-backend';
+import { createRemoteFeatureFlagController } from './controllers/remote-feature-flag-controller';
+import {
+  networkIdUpdated,
+  networkIdWillUpdate,
+} from '../../core/redux/slices/inpageProvider';
+import {
+  SmartTransactionsController,
+  ClientId,
+  MetaMetricsEventName,
+  MetaMetricsEventCategory,
+  getSmartTransactionMetricsProperties as getSmartTransactionMetricsPropertiesType,
+  getSmartTransactionMetricsSensitiveProperties as getSmartTransactionMetricsSensitivePropertiesType,
+} from '@metamask/smart-transactions-controller';
+import { getAllowedSmartTransactionsChainIds } from '../../../app/constants/smartTransactions';
+import { selectBasicFunctionalityEnabled } from '../../selectors/settings';
+import { selectSwapsChainFeatureFlags } from '../../reducers/swaps';
+import { zeroAddress } from 'ethereumjs-util';
+import {
+  type TraceCallback,
+  ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+  toHex,
+  ///: END:ONLY_INCLUDE_IF
+} from '@metamask/controller-utils';
+import { ExtendedControllerMessenger } from '../ExtendedControllerMessenger';
+///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+import { removeAccountsFromPermissions } from '../Permissions';
+import { multichainBalancesControllerInit } from './controllers/multichain-balances-controller/multichain-balances-controller-init';
+import { createMultichainRatesController } from './controllers/RatesController/utils';
+import { setupCurrencyRateSync } from './controllers/RatesController/subscriptions';
+import { multichainAssetsControllerInit } from './controllers/multichain-assets-controller/multichain-assets-controller-init';
+import { multichainAssetsRatesControllerInit } from './controllers/multichain-assets-rates-controller/multichain-assets-rates-controller-init';
+import { multichainTransactionsControllerInit } from './controllers/multichain-transactions-controller/multichain-transactions-controller-init';
+import { multichainAccountServiceInit } from './controllers/multichain-account-service/multichain-account-service-init';
+///: END:ONLY_INCLUDE_IF
+///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+import {
+  cronjobControllerInit,
+  executionServiceInit,
+  snapControllerInit,
+  snapInterfaceControllerInit,
+  snapsRegistryInit,
+} from './controllers/snaps';
+import { RestrictedMethods } from '../Permissions/constants';
+///: END:ONLY_INCLUDE_IF
+import { MetricsEventBuilder } from '../Analytics/MetricsEventBuilder';
+import {
+  BaseControllerMessenger,
+  EngineState,
+  EngineContext,
+  StatefulControllers,
+} from './types';
+import {
+  BACKGROUND_STATE_CHANGE_EVENT_NAMES,
+  STATELESS_NON_CONTROLLER_NAMES,
+  swapsSupportedChainIds,
+} from './constants';
+import { getGlobalChainId } from '../../util/networks/global-network';
+import { trace } from '../../util/trace';
+import { logEngineCreation } from './utils/logger';
+import { initModularizedControllers } from './utils';
+import { accountsControllerInit } from './controllers/accounts-controller';
+import { accountTreeControllerInit } from '../../multichain-accounts/controllers/account-tree-controller';
+import { ApprovalControllerInit } from './controllers/approval-controller';
+import { createTokenSearchDiscoveryController } from './controllers/TokenSearchDiscoveryController';
+import { bridgeControllerInit } from './controllers/bridge-controller/bridge-controller-init';
+import { bridgeStatusControllerInit } from './controllers/bridge-status-controller/bridge-status-controller-init';
+import { multichainNetworkControllerInit } from './controllers/multichain-network-controller/multichain-network-controller-init';
+import { currencyRateControllerInit } from './controllers/currency-rate-controller/currency-rate-controller-init';
+import { EarnController } from '@metamask/earn-controller';
+import { TransactionControllerInit } from './controllers/transaction-controller';
+import { defiPositionsControllerInit } from './controllers/defi-positions-controller/defi-positions-controller-init';
+import { SignatureControllerInit } from './controllers/signature-controller';
+import { GasFeeControllerInit } from './controllers/gas-fee-controller';
+import I18n from '../../../locales/i18n';
+import { Platform } from '@metamask/profile-sync-controller/sdk';
+import { isProductSafetyDappScanningEnabled } from '../../util/phishingDetection';
+import { appMetadataControllerInit } from './controllers/app-metadata-controller';
+import { InternalAccount } from '@metamask/keyring-internal-api';
+import { toFormattedAddress } from '../../util/address';
+import {
+  MultichainRouter,
+  MultichainRouterMessenger,
+  MultichainRouterArgs,
+} from '@metamask/snaps-controllers';
+import { ErrorReportingService } from '@metamask/error-reporting-service';
+import { captureException } from '@sentry/react-native';
+import { WebSocketServiceInit } from './controllers/snaps/websocket-service-init';
+import { networkEnablementControllerInit } from './controllers/network-enablement-controller/network-enablement-controller-init';
+
+import { seedlessOnboardingControllerInit } from './controllers/seedless-onboarding-controller';
+import { scanCompleted, scanRequested } from '../redux/slices/qrKeyringScanner';
+import { perpsControllerInit } from './controllers/perps-controller';
+import { predictControllerInit } from './controllers/predict-controller';
+import { selectUseTokenDetection } from '../../selectors/preferencesController';
+import { rewardsControllerInit } from './controllers/rewards-controller';
+import { GatorPermissionsControllerInit } from './controllers/gator-permissions-controller';
+import { RewardsDataService } from './controllers/rewards-controller/services/rewards-data-service';
+import { selectAssetsAccountApiBalancesEnabled } from '../../selectors/featureFlagController/assetsAccountApiBalances';
+import type { GatorPermissionsController } from '@metamask/gator-permissions-controller';
+import { selectedNetworkControllerInit } from './controllers/selected-network-controller-init';
+import { permissionControllerInit } from './controllers/permission-controller-init';
+///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+import { subjectMetadataControllerInit } from './controllers/subject-metadata-controller-init';
+///: END:ONLY_INCLUDE_IF
+import { PreferencesController } from '@metamask/preferences-controller';
+import { preferencesControllerInit } from './controllers/preferences-controller-init';
+import { snapKeyringBuilderInit } from './controllers/snap-keyring-builder-init';
+import { SnapKeyring } from '@metamask/eth-snap-keyring';
+///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+import { keyringControllerInit } from './controllers/keyring-controller-init';
+import { networkControllerInit } from './controllers/network-controller-init';
+///: END:ONLY_INCLUDE_IF
+
+// TODO: Replace "any" with type
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let currentChainId: any;
+
+/**
+ * Core controller responsible for composing other metamask controllers together
+ * and exposing convenience methods for common wallet operations.
+ */
+export class Engine {
+  /**
+   * The global Engine singleton
+   */
+  static instance: Engine | null;
+  /**
+   * A collection of all controller instances
+   */
+  context: EngineContext;
+  /**
+   * The global controller messenger.
+   */
+  controllerMessenger: BaseControllerMessenger;
+  /**
+   * ComposableController reference containing all child controllers
+   */
+  datamodel: ComposableController<EngineState, StatefulControllers>;
+
+  /**
+   * Object containing the info for the latest incoming tx block
+   * for each address and network
+   */
+  // TODO: Replace "any" with type
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  lastIncomingTxBlockInfo: any;
+
+  ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+  /**
+   * The app state event listener.
+   * This is used to handle app state changes in snaps lifecycle hooks.
+   */
+  appStateListener: NativeEventSubscription;
+
+  subjectMetadataController: SubjectMetadataController;
+  ///: END:ONLY_INCLUDE_IF
+
+  accountsController: AccountsController;
+  gasFeeController: GasFeeController;
+  gatorPermissionsController: GatorPermissionsController;
+  keyringController: KeyringController;
+  smartTransactionsController: SmartTransactionsController;
+  transactionController: TransactionController;
+  multichainRouter: MultichainRouter;
+  preferencesController: PreferencesController;
+
+  readonly qrKeyringScanner = new QrKeyringDeferredPromiseBridge({
+    onScanRequested: (request) => {
+      store.dispatch(scanRequested(request));
+    },
+    onScanResolved: () => {
+      store.dispatch(scanCompleted());
+    },
+    onScanRejected: () => {
+      store.dispatch(scanCompleted());
+    },
+  });
+
+  rewardsDataService: RewardsDataService;
+
+  permissionController: PermissionController<
+    PermissionSpecificationConstraint,
+    CaveatSpecificationConstraint
+  >;
+
+  /**
+   * Creates a CoreController instance
+   */
+  // eslint-disable-next-line @typescript-eslint/default-param-last
+  constructor(
+    initialState: Partial<EngineState> = {},
+    initialKeyringState?: KeyringControllerState | null,
+    metaMetricsId?: string,
+  ) {
+    logEngineCreation(initialState, initialKeyringState);
+
+    this.controllerMessenger = new ExtendedControllerMessenger();
+
+    const isBasicFunctionalityToggleEnabled = () =>
+      selectBasicFunctionalityEnabled(store.getState());
+
+    const errorReportingServiceMessenger =
+      this.controllerMessenger.getRestricted({
+        name: 'ErrorReportingService',
+        allowedActions: [],
+        allowedEvents: [],
+      });
+    // We only use the ErrorReportingService through the
+    // messenger. But we need to assign a variable to make Sonar happy.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const errorReportingService = new ErrorReportingService({
+      messenger: errorReportingServiceMessenger,
+      captureException,
+    });
+
+    const codefiTokenApiV2 = new CodefiTokenPricesServiceV2();
+
+    const smartTransactionsControllerTrackMetaMetricsEvent = (
+      params: {
+        event: MetaMetricsEventName;
+        category: MetaMetricsEventCategory;
+        properties?: ReturnType<
+          typeof getSmartTransactionMetricsPropertiesType
+        >;
+        sensitiveProperties?: ReturnType<
+          typeof getSmartTransactionMetricsSensitivePropertiesType
+        >;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      options?: {
+        metaMetricsId?: string;
+      },
+    ) => {
+      MetaMetrics.getInstance().trackEvent(
+        MetricsEventBuilder.createEventBuilder({
+          category: params.event,
+        })
+          .addProperties(params.properties || {})
+          .addSensitiveProperties(params.sensitiveProperties || {})
+          .build(),
+      );
+    };
+
+    this.smartTransactionsController = new SmartTransactionsController({
+      // @ts-expect-error TODO: resolve types
+      supportedChainIds: getAllowedSmartTransactionsChainIds(),
+      clientId: ClientId.Mobile,
+      trackMetaMetricsEvent: smartTransactionsControllerTrackMetaMetricsEvent,
+      state: initialState.SmartTransactionsController,
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'SmartTransactionsController',
+        allowedActions: [
+          'NetworkController:getNetworkClientById',
+          'NetworkController:getState',
+          'TransactionController:getNonceLock',
+          `TransactionController:confirmExternalTransaction`,
+          `TransactionController:getTransactions`,
+          `TransactionController:updateTransaction`,
+        ],
+        allowedEvents: ['NetworkController:stateChange'],
+      }),
+      getFeatureFlags: () => selectSwapsChainFeatureFlags(store.getState()),
+      getMetaMetricsProps: () => Promise.resolve({}), // Return MetaMetrics props once we enable HW wallets for smart transactions.
+      trace: trace as TraceCallback,
+    });
+
+    const tokenSearchDiscoveryDataController =
+      new TokenSearchDiscoveryDataController({
+        tokenPricesService: codefiTokenApiV2,
+        swapsSupportedChainIds,
+        fetchSwapsTokensThresholdMs: AppConstants.SWAPS.CACHE_TOKENS_THRESHOLD,
+        fetchTokens: swapsUtils.fetchTokens,
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'TokenSearchDiscoveryDataController',
+          allowedActions: ['CurrencyRateController:getState'],
+          allowedEvents: [],
+        }),
+      });
+
+    const existingControllersByName = {
+      SmartTransactionsController: this.smartTransactionsController,
+    };
+
+    const initRequest = {
+      getState: () => store.getState(),
+      getGlobalChainId: () => currentChainId,
+      ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+      removeAccount: this.removeAccount.bind(this),
+      ///: END:ONLY_INCLUDE_IF
+      initialKeyringState,
+      qrKeyringScanner: this.qrKeyringScanner,
+    };
+
+    const { controllersByName } = initModularizedControllers({
+      controllerInitFunctions: {
+        PreferencesController: preferencesControllerInit,
+        NetworkController: networkControllerInit,
+        AccountsController: accountsControllerInit,
+        ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+        SnapKeyringBuilder: snapKeyringBuilderInit,
+        ///: END:ONLY_INCLUDE_IF
+        KeyringController: keyringControllerInit,
+        PermissionController: permissionControllerInit,
+        ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+        SubjectMetadataController: subjectMetadataControllerInit,
+        ///: END:ONLY_INCLUDE_IF
+        AccountTreeController: accountTreeControllerInit,
+        AppMetadataController: appMetadataControllerInit,
+        SelectedNetworkController: selectedNetworkControllerInit,
+        ApprovalController: ApprovalControllerInit,
+        GasFeeController: GasFeeControllerInit,
+        GatorPermissionsController: GatorPermissionsControllerInit,
+        TransactionController: TransactionControllerInit,
+        SignatureController: SignatureControllerInit,
+        CurrencyRateController: currencyRateControllerInit,
+        MultichainNetworkController: multichainNetworkControllerInit,
+        DeFiPositionsController: defiPositionsControllerInit,
+        BridgeController: bridgeControllerInit,
+        BridgeStatusController: bridgeStatusControllerInit,
+        ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+        ExecutionService: executionServiceInit,
+        CronjobController: cronjobControllerInit,
+        SnapController: snapControllerInit,
+        SnapInterfaceController: snapInterfaceControllerInit,
+        SnapsRegistry: snapsRegistryInit,
+        NotificationServicesController: notificationServicesControllerInit,
+        NotificationServicesPushController:
+          notificationServicesPushControllerInit,
+        WebSocketService: WebSocketServiceInit,
+        ///: END:ONLY_INCLUDE_IF
+        ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+        MultichainAssetsController: multichainAssetsControllerInit,
+        MultichainAssetsRatesController: multichainAssetsRatesControllerInit,
+        MultichainBalancesController: multichainBalancesControllerInit,
+        MultichainTransactionsController: multichainTransactionsControllerInit,
+        MultichainAccountService: multichainAccountServiceInit,
+        ///: END:ONLY_INCLUDE_IF
+        SeedlessOnboardingController: seedlessOnboardingControllerInit,
+        NetworkEnablementController: networkEnablementControllerInit,
+        PerpsController: perpsControllerInit,
+        PredictController: predictControllerInit,
+        RewardsController: rewardsControllerInit,
+      },
+      persistedState: initialState as EngineState,
+      existingControllersByName,
+      baseControllerMessenger: this.controllerMessenger,
+      ...initRequest,
+    });
+
+    const accountsController = controllersByName.AccountsController;
+    const accountTreeController = controllersByName.AccountTreeController;
+    const approvalController = controllersByName.ApprovalController;
+    const gasFeeController = controllersByName.GasFeeController;
+    const signatureController = controllersByName.SignatureController;
+    const transactionController = controllersByName.TransactionController;
+    const seedlessOnboardingController =
+      controllersByName.SeedlessOnboardingController;
+    const perpsController = controllersByName.PerpsController;
+    const predictController = controllersByName.PredictController;
+    const rewardsController = controllersByName.RewardsController;
+    const gatorPermissionsController =
+      controllersByName.GatorPermissionsController;
+    const selectedNetworkController =
+      controllersByName.SelectedNetworkController;
+    const preferencesController = controllersByName.PreferencesController;
+
+    // Initialize and store RewardsDataService
+    this.rewardsDataService = new RewardsDataService({
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'RewardsDataService',
+        allowedActions: [],
+        allowedEvents: [],
+      }),
+      fetch,
+      locale: I18n.locale,
+    });
+
+    // Backwards compatibility for existing references
+    this.accountsController = accountsController;
+    this.gasFeeController = gasFeeController;
+    this.gatorPermissionsController = gatorPermissionsController;
+    this.transactionController = transactionController;
+    this.permissionController = controllersByName.PermissionController;
+    this.preferencesController = preferencesController;
+    this.keyringController = controllersByName.KeyringController;
+
+    const multichainNetworkController =
+      controllersByName.MultichainNetworkController;
+    const currencyRateController = controllersByName.CurrencyRateController;
+    const bridgeController = controllersByName.BridgeController;
+    const networkController = controllersByName.NetworkController;
+
+    ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+    const cronjobController = controllersByName.CronjobController;
+    const executionService = controllersByName.ExecutionService;
+    const snapController = controllersByName.SnapController;
+    const snapInterfaceController = controllersByName.SnapInterfaceController;
+    const snapsRegistry = controllersByName.SnapsRegistry;
+    const webSocketService = controllersByName.WebSocketService;
+    const notificationServicesController =
+      controllersByName.NotificationServicesController;
+    const notificationServicesPushController =
+      controllersByName.NotificationServicesPushController;
+    this.subjectMetadataController =
+      controllersByName.SubjectMetadataController;
+    ///: END:ONLY_INCLUDE_IF
+
+    ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+    const multichainAssetsController =
+      controllersByName.MultichainAssetsController;
+    const multichainAssetsRatesController =
+      controllersByName.MultichainAssetsRatesController;
+    const multichainBalancesController =
+      controllersByName.MultichainBalancesController;
+    const multichainTransactionsController =
+      controllersByName.MultichainTransactionsController;
+    const multichainAccountService = controllersByName.MultichainAccountService;
+    ///: END:ONLY_INCLUDE_IF
+
+    const networkEnablementController =
+      controllersByName.NetworkEnablementController;
+    networkEnablementController.init();
+
+    const assetsContractController = new AssetsContractController({
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'AssetsContractController',
+        allowedActions: [
+          'NetworkController:getNetworkClientById',
+          'NetworkController:getNetworkConfigurationByNetworkClientId',
+          'NetworkController:getSelectedNetworkClient',
+          'NetworkController:getState',
+        ],
+        allowedEvents: [
+          'PreferencesController:stateChange',
+          'NetworkController:networkDidChange',
+        ],
+      }),
+      chainId: getGlobalChainId(networkController),
+    });
+
+    const loggingController = new LoggingController({
+      messenger: this.controllerMessenger.getRestricted<
+        'LoggingController',
+        never,
+        never
+      >({
+        name: 'LoggingController',
+        allowedActions: [],
+        allowedEvents: [],
+      }),
+      state: initialState.LoggingController,
+    });
+    const tokenListController = new TokenListController({
+      chainId: getGlobalChainId(networkController),
+      onNetworkStateChange: (listener) =>
+        this.controllerMessenger.subscribe(
+          AppConstants.NETWORK_STATE_CHANGE_EVENT,
+          listener,
+        ),
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'TokenListController',
+        allowedActions: [`${networkController.name}:getNetworkClientById`],
+        allowedEvents: [`${networkController.name}:stateChange`],
+      }),
+    });
+    const remoteFeatureFlagControllerMessenger =
+      this.controllerMessenger.getRestricted({
+        name: 'RemoteFeatureFlagController',
+        allowedActions: [],
+        allowedEvents: [],
+      });
+    remoteFeatureFlagControllerMessenger.subscribe(
+      'RemoteFeatureFlagController:stateChange',
+      (isRpcFailoverEnabled) => {
+        if (isRpcFailoverEnabled) {
+          Logger.log(
+            'isRpcFailoverEnabled = ',
+            isRpcFailoverEnabled,
+            ', enabling RPC failover',
+          );
+          networkController.enableRpcFailover();
+        } else {
+          Logger.log(
+            'isRpcFailoverEnabled = ',
+            isRpcFailoverEnabled,
+            ', disabling RPC failover',
+          );
+          networkController.disableRpcFailover();
+        }
+      },
+      (state) => state.remoteFeatureFlags.walletFrameworkRpcFailoverEnabled,
+    );
+    const remoteFeatureFlagController = createRemoteFeatureFlagController({
+      messenger: remoteFeatureFlagControllerMessenger,
+      disabled: !isBasicFunctionalityToggleEnabled(),
+      getMetaMetricsId: () => metaMetricsId ?? '',
+    });
+
+    const tokenSearchDiscoveryController = createTokenSearchDiscoveryController(
+      {
+        state: initialState.TokenSearchDiscoveryController,
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'TokenSearchDiscoveryController',
+          allowedActions: [],
+          allowedEvents: [],
+        }) as TokenSearchDiscoveryControllerMessenger,
+      },
+    );
+
+    const phishingController = new PhishingController({
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'PhishingController',
+        allowedActions: [],
+        allowedEvents: [],
+      }),
+    });
+
+    if (!isProductSafetyDappScanningEnabled()) {
+      phishingController.maybeUpdateState();
+    }
+
+    const accountTrackerController = new AccountTrackerController({
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'AccountTrackerController',
+        allowedActions: [
+          'AccountsController:getSelectedAccount',
+          'AccountsController:listAccounts',
+          'PreferencesController:getState',
+          'NetworkController:getState',
+          'NetworkController:getNetworkClientById',
+        ],
+        allowedEvents: [
+          'AccountsController:selectedEvmAccountChange',
+          'AccountsController:selectedAccountChange',
+        ],
+      }),
+      state: {
+        accountsByChainId: {},
+        ...initialState.AccountTrackerController,
+      },
+      getStakedBalanceForChain:
+        assetsContractController.getStakedBalanceForChain.bind(
+          assetsContractController,
+        ),
+      includeStakedAssets: true,
+      accountsApiChainIds: () =>
+        selectAssetsAccountApiBalancesEnabled({
+          engine: { backgroundState: initialState },
+        }) as `0x${string}`[],
+      allowExternalServices: () => isBasicFunctionalityToggleEnabled(),
+    });
+
+    ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+    const authenticationControllerMessenger =
+      getAuthenticationControllerMessenger(this.controllerMessenger);
+    const authenticationController = createAuthenticationController({
+      messenger: authenticationControllerMessenger,
+      initialState: initialState.AuthenticationController,
+      metametrics: {
+        agent: Platform.MOBILE,
+        getMetaMetricsId: async () =>
+          (await MetaMetrics.getInstance().getMetaMetricsId()) || '',
+      },
+    });
+
+    const userStorageControllerMessenger = getUserStorageControllerMessenger(
+      this.controllerMessenger,
+    );
+    const userStorageController = createUserStorageController({
+      messenger: userStorageControllerMessenger,
+      initialState: initialState.UserStorageController,
+      nativeScryptCrypto: calculateScryptKey,
+      // @ts-expect-error Controller uses string for names rather than enum
+      trace,
+      config: {
+        contactSyncing: {
+          onContactUpdated: (profileId) => {
+            MetaMetrics.getInstance().trackEvent(
+              MetricsEventBuilder.createEventBuilder(
+                MetaMetricsEvents.PROFILE_ACTIVITY_UPDATED,
+              )
+                .addProperties({
+                  profile_id: profileId,
+                  feature_name: 'Contacts Sync',
+                  action: 'Contacts Sync Contact Updated',
+                })
+                .build(),
+            );
+          },
+          onContactDeleted: (profileId) => {
+            MetaMetrics.getInstance().trackEvent(
+              MetricsEventBuilder.createEventBuilder(
+                MetaMetricsEvents.PROFILE_ACTIVITY_UPDATED,
+              )
+                .addProperties({
+                  profile_id: profileId,
+                  feature_name: 'Contacts Sync',
+                  action: 'Contacts Sync Contact Deleted',
+                })
+                .build(),
+            );
+          },
+          onContactSyncErroneousSituation(profileId, situationMessage) {
+            MetaMetrics.getInstance().trackEvent(
+              MetricsEventBuilder.createEventBuilder(
+                MetaMetricsEvents.PROFILE_ACTIVITY_UPDATED,
+              )
+                .addProperties({
+                  profile_id: profileId,
+                  feature_name: 'Contacts Sync',
+                  action: 'Contacts Sync Erroneous Situation',
+                  additional_description: situationMessage,
+                })
+                .build(),
+            );
+          },
+        },
+      },
+    });
+    ///: END:ONLY_INCLUDE_IF
+
+    ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+    const multichainRatesControllerMessenger =
+      this.controllerMessenger.getRestricted({
+        name: 'RatesController',
+        allowedActions: [],
+        allowedEvents: ['CurrencyRateController:stateChange'],
+      });
+
+    const multichainRatesController = createMultichainRatesController({
+      messenger: multichainRatesControllerMessenger,
+      initialState: initialState.RatesController,
+    });
+
+    // Set up currency rate sync
+    setupCurrencyRateSync(
+      multichainRatesControllerMessenger,
+      multichainRatesController,
+    );
+    ///: END:ONLY_INCLUDE_IF
+
+    ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+    snapController.init();
+    cronjobController.init();
+    // Notification Setup
+    notificationServicesController.init();
+    // Notify Snaps that the app is active when the Engine is initialized.
+    this.controllerMessenger.call('SnapController:setClientActive', true);
+    ///: END:ONLY_INCLUDE_IF
+
+    const nftController = new NftController({
+      useIpfsSubdomains: false,
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'NftController',
+        allowedActions: [
+          'AccountsController:getAccount',
+          'AccountsController:getSelectedAccount',
+          'ApprovalController:addRequest',
+          'AssetsContractController:getERC721AssetName',
+          'AssetsContractController:getERC721AssetSymbol',
+          'AssetsContractController:getERC721TokenURI',
+          'AssetsContractController:getERC721OwnerOf',
+          'AssetsContractController:getERC1155BalanceOf',
+          'AssetsContractController:getERC1155TokenURI',
+          'NetworkController:getNetworkClientById',
+          'NetworkController:findNetworkClientIdByChainId',
+          'PhishingController:bulkScanUrls',
+        ],
+        allowedEvents: [
+          'PreferencesController:stateChange',
+          'AccountsController:selectedEvmAccountChange',
+        ],
+      }),
+      state: initialState.NftController,
+    });
+
+    const tokensController = new TokensController({
+      chainId: getGlobalChainId(networkController),
+      // @ts-expect-error at this point in time the provider will be defined by the `networkController.initializeProvider`
+      provider: networkController.getProviderAndBlockTracker().provider,
+      state: initialState.TokensController,
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'TokensController',
+        allowedActions: [
+          'ApprovalController:addRequest',
+          'NetworkController:getNetworkClientById',
+          'AccountsController:getAccount',
+          'AccountsController:getSelectedAccount',
+          'AccountsController:listAccounts',
+        ],
+        allowedEvents: [
+          'PreferencesController:stateChange',
+          'NetworkController:networkDidChange',
+          'NetworkController:stateChange',
+          'TokenListController:stateChange',
+          'AccountsController:selectedEvmAccountChange',
+          'KeyringController:accountRemoved',
+        ],
+      }),
+    });
+
+    const earnController = new EarnController({
+      messenger: this.controllerMessenger.getRestricted({
+        name: 'EarnController',
+        allowedEvents: [
+          'AccountTreeController:selectedAccountGroupChange',
+          'TransactionController:transactionConfirmed',
+          'NetworkController:networkDidChange',
+        ],
+        allowedActions: [
+          'NetworkController:getNetworkClientById',
+          'AccountTreeController:getAccountsFromSelectedAccountGroup',
+        ],
+      }),
+      addTransactionFn: transactionController.addTransaction.bind(
+        transactionController,
+      ),
+      selectedNetworkClientId: networkController.state.selectedNetworkClientId,
+    });
+
+    this.context = {
+      KeyringController: this.keyringController,
+      AccountTreeController: accountTreeController,
+      AccountTrackerController: accountTrackerController,
+      AddressBookController: new AddressBookController({
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'AddressBookController',
+          allowedActions: [],
+          allowedEvents: [],
+        }),
+        state: initialState.AddressBookController,
+      }),
+      AppMetadataController: controllersByName.AppMetadataController,
+      AssetsContractController: assetsContractController,
+      NftController: nftController,
+      TokensController: tokensController,
+      TokenListController: tokenListController,
+      TokenDetectionController: new TokenDetectionController({
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'TokenDetectionController',
+          allowedActions: [
+            'AccountsController:getSelectedAccount',
+            'NetworkController:getNetworkClientById',
+            'NetworkController:getNetworkConfigurationByNetworkClientId',
+            'NetworkController:getState',
+            'KeyringController:getState',
+            'PreferencesController:getState',
+            'TokenListController:getState',
+            'TokensController:getState',
+            'TokensController:addDetectedTokens',
+            'AccountsController:getAccount',
+            'TokensController:addTokens',
+            'NetworkController:findNetworkClientIdByChainId',
+          ],
+          allowedEvents: [
+            'KeyringController:lock',
+            'KeyringController:unlock',
+            'PreferencesController:stateChange',
+            'NetworkController:networkDidChange',
+            'TokenListController:stateChange',
+            'TokensController:stateChange',
+            'AccountsController:selectedEvmAccountChange',
+            'TransactionController:transactionConfirmed',
+          ],
+        }),
+        trackMetaMetricsEvent: () =>
+          MetaMetrics.getInstance().trackEvent(
+            MetricsEventBuilder.createEventBuilder(
+              MetaMetricsEvents.TOKEN_DETECTED,
+            )
+              .addProperties({
+                token_standard: 'ERC20',
+                asset_type: 'token',
+                chain_id: getDecimalChainId(
+                  getGlobalChainId(networkController),
+                ),
+              })
+              .build(),
+          ),
+        getBalancesInSingleCall:
+          assetsContractController.getBalancesInSingleCall.bind(
+            assetsContractController,
+          ),
+        platform: 'mobile',
+        useAccountsAPI: true,
+        disabled: false,
+        useTokenDetection: () => selectUseTokenDetection(store.getState()),
+        useExternalServices: () => isBasicFunctionalityToggleEnabled(),
+      }),
+      NftDetectionController: new NftDetectionController({
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'NftDetectionController',
+          allowedEvents: [
+            'NetworkController:stateChange',
+            'PreferencesController:stateChange',
+          ],
+          allowedActions: [
+            'ApprovalController:addRequest',
+            'NetworkController:getState',
+            'NetworkController:getNetworkClientById',
+            'PreferencesController:getState',
+            'AccountsController:getSelectedAccount',
+            'NetworkController:findNetworkClientIdByChainId',
+          ],
+        }),
+        disabled: false,
+        addNft: nftController.addNft.bind(nftController),
+        getNftState: () => nftController.state,
+      }),
+      CurrencyRateController: currencyRateController,
+      NetworkController: networkController,
+      PhishingController: phishingController,
+      PreferencesController: preferencesController,
+      TokenBalancesController: new TokenBalancesController({
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'TokenBalancesController',
+          allowedActions: [
+            'NetworkController:getNetworkClientById',
+            'NetworkController:getState',
+            'TokensController:getState',
+            'PreferencesController:getState',
+            'AccountsController:getSelectedAccount',
+            'AccountsController:listAccounts',
+            'AccountTrackerController:getState',
+            'AccountTrackerController:updateNativeBalances',
+            'AccountTrackerController:updateStakedBalances',
+          ],
+          allowedEvents: [
+            'TokensController:stateChange',
+            'PreferencesController:stateChange',
+            'NetworkController:stateChange',
+            'KeyringController:accountRemoved',
+          ],
+        }),
+        // TODO: This is long, can we decrease it?
+        interval: 180000,
+        state: initialState.TokenBalancesController,
+        allowExternalServices: () => isBasicFunctionalityToggleEnabled(),
+        queryMultipleAccounts:
+          preferencesController.state.isMultiAccountBalancesEnabled,
+        accountsApiChainIds: () =>
+          selectAssetsAccountApiBalancesEnabled({
+            engine: { backgroundState: initialState },
+          }) as `0x${string}`[],
+      }),
+      TokenRatesController: new TokenRatesController({
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'TokenRatesController',
+          allowedActions: [
+            'TokensController:getState',
+            'NetworkController:getNetworkClientById',
+            'NetworkController:getState',
+            'AccountsController:getAccount',
+            'AccountsController:getSelectedAccount',
+          ],
+          allowedEvents: [
+            'TokensController:stateChange',
+            'NetworkController:stateChange',
+            'AccountsController:selectedEvmAccountChange',
+          ],
+        }),
+        tokenPricesService: codefiTokenApiV2,
+        interval: 30 * 60 * 1000,
+        state: initialState.TokenRatesController || { marketData: {} },
+      }),
+      TransactionController: this.transactionController,
+      SmartTransactionsController: this.smartTransactionsController,
+      SwapsController: new SwapsController({
+        clientId: AppConstants.SWAPS.CLIENT_ID,
+        fetchAggregatorMetadataThreshold:
+          AppConstants.SWAPS.CACHE_AGGREGATOR_METADATA_THRESHOLD,
+        fetchTokensThreshold: AppConstants.SWAPS.CACHE_TOKENS_THRESHOLD,
+        fetchTopAssetsThreshold: AppConstants.SWAPS.CACHE_TOP_ASSETS_THRESHOLD,
+        supportedChainIds: swapsSupportedChainIds,
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'SwapsController',
+          // TODO: allow these internal calls once GasFeeController
+          // export these action types and register its action handlers
+          // allowedActions: [
+          //   'GasFeeController:getEIP1559GasFeeEstimates',
+          // ],
+          allowedActions: ['NetworkController:getNetworkClientById'],
+          allowedEvents: ['NetworkController:networkDidChange'],
+        }),
+        pollCountLimit: AppConstants.SWAPS.POLL_COUNT_LIMIT,
+        // TODO: Remove once GasFeeController exports this action type
+        fetchGasFeeEstimates: () =>
+          this.gasFeeController.fetchGasFeeEstimates(),
+        fetchEstimatedMultiLayerL1Fee,
+      }),
+      GasFeeController: this.gasFeeController,
+      GatorPermissionsController: gatorPermissionsController,
+      ApprovalController: approvalController,
+      PermissionController: this.permissionController,
+      RemoteFeatureFlagController: remoteFeatureFlagController,
+      SelectedNetworkController: selectedNetworkController,
+      SignatureController: signatureController,
+      TokenSearchDiscoveryController: tokenSearchDiscoveryController,
+      LoggingController: loggingController,
+      ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+      CronjobController: cronjobController,
+      ExecutionService: executionService,
+      SnapController: snapController,
+      SnapInterfaceController: snapInterfaceController,
+      SnapsRegistry: snapsRegistry,
+      SubjectMetadataController: this.subjectMetadataController,
+      AuthenticationController: authenticationController,
+      UserStorageController: userStorageController,
+      WebSocketService: webSocketService,
+      NotificationServicesController: notificationServicesController,
+      NotificationServicesPushController: notificationServicesPushController,
+      ///: END:ONLY_INCLUDE_IF
+      AccountsController: accountsController,
+      PPOMController: new PPOMController({
+        chainId: getGlobalChainId(networkController),
+        blockaidPublicKey: process.env.BLOCKAID_PUBLIC_KEY as string,
+        cdnBaseUrl: process.env.BLOCKAID_FILE_CDN as string,
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'PPOMController',
+          allowedActions: ['NetworkController:getNetworkClientById'],
+          allowedEvents: [`${networkController.name}:networkDidChange`],
+        }),
+        onPreferencesChange: (listener) =>
+          this.controllerMessenger.subscribe(
+            `${preferencesController.name}:stateChange`,
+            listener,
+          ),
+        // TODO: Replace "any" with type
+        provider:
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          networkController.getProviderAndBlockTracker().provider as any,
+        ppomProvider: {
+          // TODO: Replace "any" with type
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          PPOM: PPOM as any,
+          ppomInit,
+        },
+        storageBackend: new RNFSStorageBackend('PPOMDB'),
+        securityAlertsEnabled:
+          initialState.PreferencesController?.securityAlertsEnabled ?? false,
+        state: initialState.PPOMController,
+        // TODO: Replace "any" with type
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        nativeCrypto: Crypto as any,
+      }),
+      ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+      MultichainBalancesController: multichainBalancesController,
+      RatesController: multichainRatesController,
+      MultichainAssetsController: multichainAssetsController,
+      MultichainAssetsRatesController: multichainAssetsRatesController,
+      MultichainTransactionsController: multichainTransactionsController,
+      MultichainAccountService: multichainAccountService,
+      ///: END:ONLY_INCLUDE_IF
+      TokenSearchDiscoveryDataController: tokenSearchDiscoveryDataController,
+      MultichainNetworkController: multichainNetworkController,
+      BridgeController: bridgeController,
+      BridgeStatusController: controllersByName.BridgeStatusController,
+      EarnController: earnController,
+      DeFiPositionsController: controllersByName.DeFiPositionsController,
+      SeedlessOnboardingController: seedlessOnboardingController,
+      NetworkEnablementController: networkEnablementController,
+      PerpsController: perpsController,
+      PredictController: predictController,
+      RewardsController: rewardsController,
+    };
+
+    const childControllers = Object.assign({}, this.context);
+    STATELESS_NON_CONTROLLER_NAMES.forEach((name) => {
+      if (name in childControllers && childControllers[name]) {
+        delete childControllers[name];
+      }
+    });
+    this.datamodel = new ComposableController<EngineState, StatefulControllers>(
+      {
+        controllers: childControllers as StatefulControllers,
+        messenger: this.controllerMessenger.getRestricted({
+          name: 'ComposableController',
+          allowedActions: [],
+          allowedEvents: Array.from(BACKGROUND_STATE_CHANGE_EVENT_NAMES),
+        }),
+      },
+    );
+
+    this.controllerMessenger.subscribe(
+      'TransactionController:incomingTransactionsReceived',
+      (incomingTransactions: TransactionMeta[]) => {
+        NotificationManager.gotIncomingTransaction(incomingTransactions);
+      },
+    );
+
+    this.controllerMessenger.subscribe(
+      AppConstants.NETWORK_STATE_CHANGE_EVENT,
+      (state: NetworkState) => {
+        if (
+          state.networksMetadata[state.selectedNetworkClientId].status ===
+            NetworkStatus.Available &&
+          getGlobalChainId(networkController) !== currentChainId
+        ) {
+          // We should add a state or event emitter saying the provider changed
+          setTimeout(() => {
+            this.configureControllersOnNetworkChange();
+            currentChainId = getGlobalChainId(networkController);
+          }, 500);
+        }
+      },
+    );
+
+    this.controllerMessenger.subscribe(
+      AppConstants.NETWORK_STATE_CHANGE_EVENT,
+      async () => {
+        try {
+          const networkId = await deprecatedGetNetworkId();
+          store.dispatch(networkIdUpdated(networkId));
+        } catch (error) {
+          console.error(
+            error,
+            `Network ID not changed, current chainId: ${getGlobalChainId(
+              networkController,
+            )}`,
+          );
+        }
+      },
+    );
+
+    this.controllerMessenger.subscribe(
+      `${networkController.name}:networkWillChange`,
+      () => {
+        store.dispatch(networkIdWillUpdate());
+      },
+    );
+
+    ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+    this.controllerMessenger.subscribe(
+      `${snapController.name}:snapTerminated`,
+      (truncatedSnap) => {
+        const pendingApprovals = this.controllerMessenger.call(
+          'ApprovalController:getState',
+        ).pendingApprovals;
+        const approvals = Object.values(pendingApprovals).filter(
+          (approval) =>
+            approval.origin === truncatedSnap.id &&
+            approval.type.startsWith(RestrictedMethods.snap_dialog),
+        );
+        for (const approval of approvals) {
+          this.controllerMessenger.call<'ApprovalController:rejectRequest'>(
+            'ApprovalController:rejectRequest',
+            approval.id,
+            new Error('Snap was terminated.'),
+          );
+        }
+      },
+    );
+
+    this.appStateListener = AppState.addEventListener(
+      'change',
+      (state: AppStateStatus) => {
+        if (state !== 'active' && state !== 'background') {
+          return;
+        }
+        // Notifies Snaps that the app may be in the background.
+        // This is best effort as we cannot guarantee the messages are received in time.
+        return this.controllerMessenger.call(
+          'SnapController:setClientActive',
+          state === 'active',
+        );
+      },
+    );
+    ///: END:ONLY_INCLUDE_IF
+
+    // @TODO(snaps): This fixes an issue where `withKeyring` would lock the `KeyringController` mutex.
+    // That meant that if a snap requested a keyring operation (like requesting entropy) while the `KeyringController` was locked,
+    // it would cause a deadlock.
+    // This is a temporary fix until we can refactor how we handle requests to the Snaps Keyring.
+    const withSnapKeyring = async (
+      operation: ({ keyring }: { keyring: unknown }) => void,
+    ) => {
+      const keyring = await this.getSnapKeyring();
+
+      return operation({ keyring });
+    };
+
+    const multichainRouterMessenger = this.controllerMessenger.getRestricted({
+      name: 'MultichainRouter',
+      allowedActions: [
+        `SnapController:getAll`,
+        `SnapController:handleRequest`,
+        `PermissionController:getPermissions`,
+        `AccountsController:listMultichainAccounts`,
+      ],
+      allowedEvents: [],
+    }) as MultichainRouterMessenger;
+
+    this.multichainRouter = new MultichainRouter({
+      messenger: multichainRouterMessenger,
+      withSnapKeyring:
+        withSnapKeyring as MultichainRouterArgs['withSnapKeyring'],
+    });
+
+    this.configureControllersOnNetworkChange();
+    this.startPolling();
+    this.handleVaultBackup();
+
+    Engine.instance = this;
+  }
+
+  handleVaultBackup() {
+    this.controllerMessenger.subscribe(
+      AppConstants.KEYRING_STATE_CHANGE_EVENT,
+      (state: KeyringControllerState) => {
+        if (!state.vault) {
+          return;
+        }
+
+        // Back up vault if it exists
+        backupVault(state)
+          .then(() => {
+            Logger.log('Engine', 'Vault back up successful');
+          })
+          .catch((error) => {
+            Logger.error(error, 'Engine Vault backup failed');
+          });
+      },
+    );
+  }
+
+  startPolling() {
+    const { TransactionController } = this.context;
+
+    TransactionController.stopIncomingTransactionPolling();
+
+    // leaving the reference of TransactionController here, rather than importing it from utils to avoid circular dependency
+    TransactionController.startIncomingTransactionPolling();
+
+    ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+    this.context.RatesController.start();
+    ///: END:ONLY_INCLUDE_IF
+  }
+
+  configureControllersOnNetworkChange() {
+    const { AccountTrackerController, NetworkController } = this.context;
+    const { provider } = NetworkController.getProviderAndBlockTracker();
+
+    // Skip configuration if this is called before the provider is initialized
+    if (!provider) {
+      return;
+    }
+    provider.sendAsync = provider.sendAsync.bind(provider);
+
+    AccountTrackerController.refresh([
+      NetworkController.state.networkConfigurationsByChainId[
+        getGlobalChainId(NetworkController)
+      ]?.rpcEndpoints?.[
+        NetworkController.state.networkConfigurationsByChainId[
+          getGlobalChainId(NetworkController)
+        ]?.defaultRpcEndpointIndex
+      ]?.networkClientId,
+    ]);
+  }
+
+  getTotalEvmFiatAccountBalance = (
+    account?: InternalAccount,
+  ): {
+    ethFiat: number;
+    tokenFiat: number;
+    tokenFiat1dAgo: number;
+    ethFiat1dAgo: number;
+    totalNativeTokenBalance: string;
+    ticker: string;
+  } => {
+    const {
+      CurrencyRateController,
+      AccountsController,
+      AccountTrackerController,
+      TokenBalancesController,
+      TokenRatesController,
+      TokensController,
+      NetworkController,
+    } = this.context;
+
+    const selectedInternalAccount =
+      account ??
+      AccountsController.getAccount(
+        AccountsController.state.internalAccounts.selectedAccount,
+      );
+
+    if (!selectedInternalAccount) {
+      return {
+        ethFiat: 0,
+        tokenFiat: 0,
+        ethFiat1dAgo: 0,
+        tokenFiat1dAgo: 0,
+        totalNativeTokenBalance: '0',
+        ticker: '',
+      };
+    }
+
+    const selectedInternalAccountFormattedAddress = toFormattedAddress(
+      selectedInternalAccount.address,
+    );
+    const { currentCurrency } = CurrencyRateController.state;
+    const { settings: { showFiatOnTestnets } = {} } = store.getState();
+
+    const { accountsByChainId } = AccountTrackerController.state;
+    const { marketData } = TokenRatesController.state;
+
+    let totalEthFiat = 0;
+    let totalEthFiat1dAgo = 0;
+    let totalTokenFiat = 0;
+    let totalTokenFiat1dAgo = 0;
+    let aggregatedNativeTokenBalance = '0';
+    let primaryTicker = '';
+
+    const decimalsToShow = (currentCurrency === 'usd' && 2) || undefined;
+
+    const networkConfigurations = Object.values(
+      NetworkController.state.networkConfigurationsByChainId || {},
+    );
+
+    networkConfigurations.forEach((networkConfig) => {
+      const { chainId } = networkConfig;
+      const chainIdHex = toHexadecimal(chainId);
+
+      if (isTestNet(chainId) && !showFiatOnTestnets) {
+        return;
+      }
+
+      let ticker = '';
+      try {
+        const networkClientId =
+          NetworkController.findNetworkClientIdByChainId(chainId);
+        if (networkClientId) {
+          const networkClient =
+            NetworkController.getNetworkClientById(networkClientId);
+          ticker = networkClient.configuration.ticker;
+        }
+      } catch (error) {
+        return;
+      }
+
+      const conversionRate =
+        CurrencyRateController.state?.currencyRates?.[ticker]?.conversionRate ??
+        0;
+
+      if (conversionRate === 0) {
+        return;
+      }
+
+      if (!primaryTicker) {
+        primaryTicker = ticker;
+      }
+
+      const accountData =
+        accountsByChainId?.[chainIdHex]?.[
+          selectedInternalAccountFormattedAddress
+        ];
+      if (accountData) {
+        const balanceHex = accountData.balance;
+        const balanceBN = hexToBN(balanceHex);
+
+        const stakedBalanceBN = hexToBN(accountData.stakedBalance || '0x00');
+        const totalAccountBalance = balanceBN
+          .add(stakedBalanceBN)
+          .toString('hex');
+
+        const chainEthFiat = weiToFiatNumber(
+          totalAccountBalance,
+          conversionRate,
+          decimalsToShow,
+        );
+
+        // Avoid NaN and Infinity values
+        if (isFinite(chainEthFiat)) {
+          totalEthFiat += chainEthFiat;
+        }
+
+        const tokenExchangeRates = marketData?.[chainIdHex];
+        const ethPricePercentChange1d =
+          tokenExchangeRates?.[zeroAddress() as Hex]?.pricePercentChange1d;
+
+        let chainEthFiat1dAgo = chainEthFiat;
+        if (
+          ethPricePercentChange1d !== undefined &&
+          isFinite(ethPricePercentChange1d) &&
+          ethPricePercentChange1d !== -100
+        ) {
+          chainEthFiat1dAgo =
+            chainEthFiat / (1 + ethPricePercentChange1d / 100);
+        }
+
+        if (isFinite(chainEthFiat1dAgo)) {
+          totalEthFiat1dAgo += chainEthFiat1dAgo;
+        }
+
+        const chainNativeBalance = renderFromWei(balanceHex);
+        if (chainNativeBalance && parseFloat(chainNativeBalance) > 0) {
+          const currentAggregated = parseFloat(
+            aggregatedNativeTokenBalance || '0',
+          );
+          aggregatedNativeTokenBalance = (
+            currentAggregated + parseFloat(chainNativeBalance)
+          ).toString();
+        }
+      }
+
+      const tokens =
+        TokensController.state.allTokens?.[chainIdHex]?.[
+          selectedInternalAccount.address
+        ] || [];
+      const tokenExchangeRates = marketData?.[chainIdHex];
+
+      if (tokens.length > 0) {
+        const { tokenBalances: allTokenBalances } =
+          TokenBalancesController.state;
+        const tokenBalances =
+          allTokenBalances?.[selectedInternalAccount.address as Hex]?.[
+            chainId
+          ] ?? {};
+
+        tokens.forEach(
+          (item: { address: string; balance?: string; decimals: number }) => {
+            const exchangeRate =
+              tokenExchangeRates?.[item.address as Hex]?.price;
+
+            if (!exchangeRate || !isFinite(exchangeRate)) {
+              return;
+            }
+
+            const tokenBalance =
+              item.balance ||
+              (item.address in tokenBalances
+                ? renderFromTokenMinimalUnit(
+                    tokenBalances[item.address as Hex],
+                    item.decimals,
+                  )
+                : undefined);
+
+            if (!tokenBalance) {
+              return;
+            }
+
+            const tokenBalanceFiat = balanceToFiatNumber(
+              tokenBalance,
+              conversionRate,
+              exchangeRate,
+              decimalsToShow,
+            );
+
+            if (isFinite(tokenBalanceFiat)) {
+              totalTokenFiat += tokenBalanceFiat;
+            }
+
+            const tokenPricePercentChange1d =
+              tokenExchangeRates?.[item.address as Hex]?.pricePercentChange1d;
+            let tokenBalance1dAgo = tokenBalanceFiat;
+
+            if (
+              tokenPricePercentChange1d !== undefined &&
+              isFinite(tokenPricePercentChange1d) &&
+              tokenPricePercentChange1d !== -100
+            ) {
+              tokenBalance1dAgo =
+                tokenBalanceFiat / (1 + tokenPricePercentChange1d / 100);
+            }
+
+            if (isFinite(tokenBalance1dAgo)) {
+              totalTokenFiat1dAgo += tokenBalance1dAgo;
+            }
+          },
+        );
+      }
+    });
+
+    return {
+      ethFiat: totalEthFiat ?? 0,
+      ethFiat1dAgo: totalEthFiat1dAgo ?? 0,
+      tokenFiat: totalTokenFiat ?? 0,
+      tokenFiat1dAgo: totalTokenFiat1dAgo ?? 0,
+      totalNativeTokenBalance: aggregatedNativeTokenBalance ?? '0',
+      ticker: primaryTicker,
+    };
+  };
+
+  /**
+   * Gets a subset of preferences from the PreferencesController to pass to a snap.
+   */
+  getPreferences = () => {
+    const {
+      securityAlertsEnabled,
+      useTransactionSimulations,
+      useTokenDetection,
+      privacyMode,
+      useNftDetection,
+      displayNftMedia,
+      isMultiAccountBalancesEnabled,
+      showTestNetworks,
+    } = this.context.PreferencesController.state;
+
+    return {
+      securityAlertsEnabled,
+      useTransactionSimulations,
+      useTokenDetection,
+      privacyMode,
+      useNftDetection,
+      displayNftMedia,
+      isMultiAccountBalancesEnabled,
+      showTestNetworks,
+    };
+  };
+
+  ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+  getSnapKeyring = async (): Promise<SnapKeyring> => {
+    // TODO: Replace `getKeyringsByType` with `withKeyring`
+    let [snapKeyring] = this.keyringController.getKeyringsByType(
+      KeyringTypes.snap,
+    );
+    if (!snapKeyring) {
+      await this.keyringController.addNewKeyring(KeyringTypes.snap);
+      // TODO: Replace `getKeyringsByType` with `withKeyring`
+      [snapKeyring] = this.keyringController.getKeyringsByType(
+        KeyringTypes.snap,
+      );
+    }
+    return snapKeyring as SnapKeyring;
+  };
+
+  /**
+   * Removes an account from state / storage.
+   *
+   * @param {string} address - A hex address
+   */
+  removeAccount = async (address: string) => {
+    const addressHex = toHex(address);
+    // Remove all associated permissions
+    await removeAccountsFromPermissions([addressHex]);
+    // Remove account from the keyring
+    await this.keyringController.removeAccount(addressHex);
+  };
+  ///: END:ONLY_INCLUDE_IF
+
+  /**
+   * Returns true or false whether the user has funds or not
+   */
+  hasFunds = () => {
+    try {
+      const {
+        engine: { backgroundState },
+      } = store.getState();
+      // TODO: Check `allNfts[currentChainId]` property instead
+      // @ts-expect-error This property does not exist
+      const nfts = backgroundState.NftController.nfts;
+
+      const { tokenBalances } = backgroundState.TokenBalancesController;
+
+      const hasNonZeroTokenBalance = (): boolean => {
+        for (const chains of Object.values(tokenBalances)) {
+          for (const tokens of Object.values(chains)) {
+            for (const balance of Object.values(tokens)) {
+              if (!isZero(balance)) {
+                return true;
+              }
+            }
+          }
+        }
+        return false;
+      };
+
+      const tokenFound = hasNonZeroTokenBalance();
+
+      const fiatBalance = this.getTotalEvmFiatAccountBalance() || 0;
+      const totalFiatBalance = fiatBalance.ethFiat + fiatBalance.ethFiat;
+
+      return totalFiatBalance > 0 || tokenFound || nfts.length > 0;
+    } catch (e) {
+      Logger.log('Error while getting user funds', e);
+    }
+  };
+
+  resetState = async () => {
+    // Whenever we are gonna start a new wallet
+    // either imported or created, we need to
+    // get rid of the old data from state
+    const {
+      TransactionController,
+      TokensController,
+      NftController,
+      TokenBalancesController,
+      TokenRatesController,
+      PermissionController,
+      // SelectedNetworkController,
+      ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+      SnapController,
+      ///: END:ONLY_INCLUDE_IF
+      LoggingController,
+    } = this.context;
+
+    // Remove all permissions.
+    PermissionController?.clearState?.();
+    ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+    await SnapController.clearState();
+    ///: END:ONLY_INCLUDE_IF
+
+    // Clear selected network
+    // TODO implement this method on SelectedNetworkController
+    // SelectedNetworkController.unsetAllDomains()
+
+    //Clear assets info
+    TokensController.resetState();
+    NftController.resetState();
+
+    TokenBalancesController.resetState();
+    TokenRatesController.resetState();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (TransactionController as any).update(() => ({
+      methodData: {},
+      transactions: [],
+      transactionBatches: [],
+      lastFetchedBlockNumbers: {},
+      submitHistory: [],
+      swapsTransactions: {},
+    }));
+
+    LoggingController.clear();
+  };
+
+  removeAllListeners() {
+    this.controllerMessenger.clearSubscriptions();
+
+    ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+    this.appStateListener?.remove();
+    ///: END:ONLY_INCLUDE_IF
+  }
+
+  async destroyEngineInstance() {
+    // TODO: Replace "any" with type
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    Object.values(this.context).forEach((controller: any) => {
+      if (controller.destroy) {
+        controller.destroy();
+      }
+    });
+    this.removeAllListeners();
+    await this.resetState();
+
+    Engine.instance = null;
+  }
+
+  rejectPendingApproval(
+    id: string,
+    reason: Error = providerErrors.userRejectedRequest(),
+    opts: { ignoreMissing?: boolean; logErrors?: boolean } = {},
+  ) {
+    const { ApprovalController } = this.context;
+
+    if (opts.ignoreMissing && !ApprovalController.has({ id })) {
+      return;
+    }
+
+    try {
+      ApprovalController.reject(id, reason);
+      // TODO: Replace "any" with type
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } catch (error: any) {
+      if (opts.logErrors !== false) {
+        Logger.error(
+          error,
+          'Reject while rejecting pending connection request',
+        );
+      }
+    }
+  }
+
+  async acceptPendingApproval(
+    id: string,
+    requestData?: Record<string, Json>,
+    opts: AcceptOptions & { handleErrors?: boolean } = {
+      waitForResult: false,
+      deleteAfterResult: false,
+      handleErrors: true,
+    },
+  ) {
+    const { ApprovalController } = this.context;
+
+    try {
+      return await ApprovalController.accept(id, requestData, {
+        waitForResult: opts.waitForResult,
+        deleteAfterResult: opts.deleteAfterResult,
+      });
+    } catch (err) {
+      if (opts.handleErrors === false) {
+        throw err;
+      }
+    }
+  }
+
+  // This should be used instead of directly calling PreferencesController.setSelectedAddress or AccountsController.setSelectedAccount
+  setSelectedAccount(address: string) {
+    const { AccountsController, PreferencesController } = this.context;
+    const account = AccountsController.getAccountByAddress(address);
+    if (account) {
+      AccountsController.setSelectedAccount(account.id);
+      PreferencesController.setSelectedAddress(address);
+    } else {
+      throw new Error(`No account found for address: ${address}`);
+    }
+  }
+
+  /**
+   * This should be used instead of directly calling PreferencesController.setAccountLabel or AccountsController.setAccountName in order to keep the names in sync
+   * We are currently incrementally migrating the accounts data to the AccountsController so we must keep these values
+   * in sync until the migration is complete.
+   */
+  setAccountLabel(address: string, label: string) {
+    const { AccountsController, PreferencesController } = this.context;
+    const accountToBeNamed = AccountsController.getAccountByAddress(address);
+    if (accountToBeNamed === undefined) {
+      throw new Error(`No account found for address: ${address}`);
+    }
+    AccountsController.setAccountName(accountToBeNamed.id, label);
+    PreferencesController.setAccountLabel(address, label);
+  }
+
+  /**
+   * Gathers metadata (primarily connectivity status) about the enabled networks and persists it to state.
+   */
+  async lookupEnabledNetworks(): Promise<void> {
+    const { NetworkController, NetworkEnablementController } = this.context;
+
+    const chainIds = Object.entries(
+      NetworkEnablementController.state?.enabledNetworkMap?.[
+        KnownCaipNamespace.Eip155
+      ] ?? {},
+    )
+      .filter(([, isEnabled]) => isEnabled)
+      .map(([networkChainId]) => networkChainId as Hex);
+
+    await Promise.allSettled(
+      chainIds
+        .map((chainId) =>
+          NetworkController.findNetworkClientIdByChainId(chainId as Hex),
+        )
+        .filter((id): id is string => !!id)
+        .map((id) => NetworkController.lookupNetwork(id)),
+    );
+  }
+}
+
+/**
+ * Assert that the given Engine instance has been initialized
+ *
+ * @param instance - Either an Engine instance, or null
+ */
+function assertEngineExists(
+  instance: Engine | null,
+): asserts instance is Engine {
+  if (!instance) {
+    throw new Error('Engine does not exist');
+  }
+}
+
+let instance: Engine | null;
+
+export default {
+  get context() {
+    assertEngineExists(instance);
+    return instance.context;
+  },
+
+  get controllerMessenger() {
+    assertEngineExists(instance);
+    return instance.controllerMessenger;
+  },
+
+  get state() {
+    assertEngineExists(instance);
+    const {
+      AccountTrackerController,
+      AddressBookController,
+      AppMetadataController,
+      SnapInterfaceController,
+      NftController,
+      TokenListController,
+      CurrencyRateController,
+      KeyringController,
+      NetworkController,
+      PreferencesController,
+      PhishingController,
+      RemoteFeatureFlagController,
+      PPOMController,
+      TokenBalancesController,
+      TokenRatesController,
+      TokenSearchDiscoveryController,
+      TransactionController,
+      SmartTransactionsController,
+      SwapsController,
+      GasFeeController,
+      TokensController,
+      ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+      SnapController,
+      CronjobController,
+      SubjectMetadataController,
+      AuthenticationController,
+      UserStorageController,
+      NotificationServicesController,
+      NotificationServicesPushController,
+      ///: END:ONLY_INCLUDE_IF
+      PermissionController,
+      SelectedNetworkController,
+      ApprovalController,
+      LoggingController,
+      AccountsController,
+      AccountTreeController,
+      SignatureController,
+      ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+      MultichainBalancesController,
+      RatesController,
+      MultichainAssetsController,
+      MultichainAssetsRatesController,
+      MultichainTransactionsController,
+      ///: END:ONLY_INCLUDE_IF
+      TokenSearchDiscoveryDataController,
+      MultichainNetworkController,
+      BridgeController,
+      BridgeStatusController,
+      EarnController,
+      PerpsController,
+      PredictController,
+      DeFiPositionsController,
+      SeedlessOnboardingController,
+      NetworkEnablementController,
+      RewardsController,
+    } = instance.datamodel.state;
+
+    return {
+      AccountTrackerController,
+      AddressBookController,
+      AppMetadataController,
+      SnapInterfaceController,
+      NftController,
+      TokenListController,
+      CurrencyRateController,
+      KeyringController,
+      NetworkController,
+      PhishingController,
+      RemoteFeatureFlagController,
+      PPOMController,
+      PreferencesController,
+      TokenBalancesController,
+      TokenRatesController,
+      TokenSearchDiscoveryController,
+      TokensController,
+      TransactionController,
+      SmartTransactionsController,
+      SwapsController,
+      GasFeeController,
+      ///: BEGIN:ONLY_INCLUDE_IF(preinstalled-snaps,external-snaps)
+      SnapController,
+      CronjobController,
+      SubjectMetadataController,
+      AuthenticationController,
+      UserStorageController,
+      NotificationServicesController,
+      NotificationServicesPushController,
+      ///: END:ONLY_INCLUDE_IF
+      PermissionController,
+      SelectedNetworkController,
+      ApprovalController,
+      LoggingController,
+      AccountsController,
+      AccountTreeController,
+      SignatureController,
+      ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+      MultichainBalancesController,
+      RatesController,
+      MultichainAssetsController,
+      MultichainAssetsRatesController,
+      MultichainTransactionsController,
+      ///: END:ONLY_INCLUDE_IF
+      TokenSearchDiscoveryDataController,
+      MultichainNetworkController,
+      BridgeController,
+      BridgeStatusController,
+      EarnController,
+      PerpsController,
+      PredictController,
+      DeFiPositionsController,
+      SeedlessOnboardingController,
+      NetworkEnablementController,
+      RewardsController,
+    };
+  },
+
+  get datamodel() {
+    assertEngineExists(instance);
+    return instance.datamodel;
+  },
+
+  getTotalEvmFiatAccountBalance(account?: InternalAccount) {
+    assertEngineExists(instance);
+    return instance.getTotalEvmFiatAccountBalance(account);
+  },
+
+  hasFunds() {
+    assertEngineExists(instance);
+    return instance.hasFunds();
+  },
+
+  resetState() {
+    assertEngineExists(instance);
+    return instance.resetState();
+  },
+
+  destroyEngine: async () => {
+    await instance?.destroyEngineInstance();
+    instance = null;
+  },
+
+  init(
+    state: Partial<EngineState> | undefined,
+    keyringState: KeyringControllerState | null = null,
+    metaMetricsId?: string,
+  ) {
+    instance =
+      Engine.instance || new Engine(state, keyringState, metaMetricsId);
+    Object.freeze(instance);
+    return instance;
+  },
+
+  acceptPendingApproval: async (
+    id: string,
+    requestData?: Record<string, Json>,
+    opts?: AcceptOptions & { handleErrors?: boolean },
+  ) => instance?.acceptPendingApproval(id, requestData, opts),
+
+  rejectPendingApproval: (
+    id: string,
+    reason: Error,
+    opts: {
+      ignoreMissing?: boolean;
+      logErrors?: boolean;
+    } = {},
+  ) => instance?.rejectPendingApproval(id, reason, opts),
+
+  setSelectedAddress: (address: string) => {
+    assertEngineExists(instance);
+    instance.setSelectedAccount(address);
+  },
+
+  setAccountLabel: (address: string, label: string) => {
+    assertEngineExists(instance);
+    instance.setAccountLabel(address, label);
+  },
+
+  getQrKeyringScanner: () => {
+    assertEngineExists(instance);
+    return instance.qrKeyringScanner;
+  },
+
+  lookupEnabledNetworks: () => {
+    assertEngineExists(instance);
+    instance.lookupEnabledNetworks();
+  },
+
+  ///: BEGIN:ONLY_INCLUDE_IF(keyring-snaps)
+  getSnapKeyring: () => {
+    assertEngineExists(instance);
+    return instance.getSnapKeyring();
+  },
+  removeAccount: async (address: string) => {
+    assertEngineExists(instance);
+    return await instance.removeAccount(address);
+  },
+  ///: END:ONLY_INCLUDE_IF
+};
