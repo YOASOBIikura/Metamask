@@ -34443,7 +34443,7 @@ __metadata:
     react-native-safe-area-context: ^5.4.0
     react-native-screens: 3.37.0
     react-native-sensors: 5.3.0
-    react-native-share: 7.3.7
+    react-native-share: 12.2.0
     react-native-size-matters: 0.4.0
     react-native-skeleton-placeholder: ^5.0.0
     react-native-step-indicator: ^1.0.3
@@ -39282,10 +39282,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-share@npm:7.3.7":
-  version: 7.3.7
-  resolution: "react-native-share@npm:7.3.7"
-  checksum: 2f32828f4223eb0b60a4a9f555d0dc5280b6a99ee7ead80d3551e9f84ea8ca4d32521891dcc25bbe6984b7d0cfe1077ef5897da5defededf4578e11b9362afe0
+"react-native-share@npm:12.2.0":
+  version: 12.2.0
+  resolution: "react-native-share@npm:12.2.0"
+  checksum: 634e4d40f3a66fe20fe31e56027e34e2cc09225dc8a59464ad18984ee785a30a9dfb3fb895ebd6e60ecbd3f48d13b4c92970869c5bdb427f0e29c2e1699c2dff
   languageName: node
   linkType: hard
 
