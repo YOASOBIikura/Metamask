@@ -7147,12 +7147,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@metamask/browser-passworder@npm:^5.0.0":
-  version: 5.0.0
-  resolution: "@metamask/browser-passworder@npm:5.0.0"
+"@metamask/browser-passworder@npm:^6.0.0":
+  version: 6.0.0
+  resolution: "@metamask/browser-passworder@npm:6.0.0"
   dependencies:
-    "@metamask/utils": ^8.2.0
-  checksum: f4ac33d9e42b8bcf89ee10bda96f854794e8fbeaa369192ea2f23893a96cb804cfcb2c0b73c1f6f06f5caa8c8cc866bcb6b5878e19a187a8da4823d581abc357
+    "@metamask/utils": ^11.0.1
+  checksum: f9fce610a6731f02dd0577a61c88bb4a8aefe661c59f2d5736f538d9cc9133dd20a27f861137a8b221d84155a74651c177ea8ef78929d0f7b62d5876719d0e05
   languageName: node
   linkType: hard
 
@@ -34090,7 +34090,7 @@ __metadata:
     "@metamask/bitcoin-wallet-snap": ^1.3.0
     "@metamask/bridge-controller": ^48.0.0
     "@metamask/bridge-status-controller": ^48.0.0
-    "@metamask/browser-passworder": ^5.0.0
+    "@metamask/browser-passworder": ^6.0.0
     "@metamask/build-utils": ^1.0.0
     "@metamask/chain-agnostic-permission": ^1.1.0
     "@metamask/composable-controller": ^11.0.0
