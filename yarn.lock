@@ -34427,7 +34427,7 @@ __metadata:
     react-native-material-textfield: 0.16.1
     react-native-mmkv: ^3.2.0
     react-native-modal: ^14.0.0-rc.1
-    react-native-nitro-modules: ^0.29.6
+    react-native-nitro-modules: ^0.31.1
     react-native-os: ^1.2.6
     react-native-pager-view: ^6.7.0
     react-native-performance: ^5.1.2
@@ -39082,13 +39082,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-nitro-modules@npm:^0.29.6":
-  version: 0.29.6
-  resolution: "react-native-nitro-modules@npm:0.29.6"
+"react-native-nitro-modules@npm:^0.31.1":
+  version: 0.31.1
+  resolution: "react-native-nitro-modules@npm:0.31.1"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 3a11d79aca124fb03462b90a6b75056d423fcbcc51312e62196143e71c259c7cb56692bca35b5d22c8a7d7dbb769843698c3b1e0727f58a1daf90114351368b1
+  checksum: a3c9ebb2d4b3959caa9fafe6b50c3cfab6c7a518f000686a4eeb1a9c11646c7646cf8320810e04530a91dae2e867d9dfa4a06579bb682341301e3174cfd17b3b
   languageName: node
   linkType: hard
 
